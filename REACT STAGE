@@ -1,0 +1,1647 @@
+// ReactStage – reaction channel rooms (vanilla JS)
+
+const studios = [
+  { id: 'LX', name: 'Lisbon Atlantic Loft', level: 'Flagship', room: 'A1', capacity: 120, vibe: 'Ocean air + LED grid' },
+  { id: 'BK', name: 'Brooklyn Skyline Lab', level: 'Certified', room: 'PH2', capacity: 90, vibe: 'Warehouse bass + city lights' },
+  { id: 'LDN', name: 'London Bridge Vault', level: 'Certified', room: 'V3', capacity: 110, vibe: 'Brick vaults + warm lows' },
+];
+
+const events = [
+  {
+    id: 'cine-react',
+    title: 'Cinema React: Trailer Lab',
+    host: 'Mara Vox',
+    cohost: 'Jalen Pierce',
+    city: 'Global / Remote',
+    status: 'live',
+    start: 'On air · 12 min',
+    viewers: 482,
+    audienceCap: 500,
+    tags: ['movie night', 'dual host', 'recording on'],
+    hero: 'https://images.unsplash.com/photo-1478720568477-152d9b164e26?auto=format&fit=crop&w=1200&q=80',
+    mainVideo: 'https://www.youtube.com/embed/YoHD9XEInc0?rel=0',
+    acapella: {
+      url: 'https://www.youtube.com/watch?v=YoHD9XEInc0',
+      label: 'Feature trailer'
+    },
+    instrumental: {
+      url: 'https://www.youtube.com/watch?v=6ZfuNTqbHE8',
+      label: 'Co-host pick'
+    },
+    setlist: [
+      { title: 'Trailer react', note: 'Capture live reactions' },
+      { title: 'Audience Q&A', note: 'Hand-raise moderated' },
+      { title: 'Clip exports', note: 'Mark timestamps' },
+    ],
+  },
+  {
+    id: 'creator-collab',
+    title: 'Creator Collab React',
+    host: 'Aya Flux',
+    cohost: 'Guest Reactor',
+    city: 'New York / Hybrid',
+    status: 'upcoming',
+    start: 'Today · 9:30 PM',
+    viewers: 212,
+    audienceCap: 500,
+    tags: ['co-host seat', 'audience on/off', 'live record'],
+    hero: 'https://images.unsplash.com/photo-1553531887-9e9cb1c8f5f6?auto=format&fit=crop&w=1200&q=80',
+    mainVideo: 'https://www.youtube.com/embed/2g811Eo7K8U?rel=0',
+    acapella: {
+      url: 'https://www.youtube.com/watch?v=2g811Eo7K8U',
+      label: 'Feature clip'
+    },
+    instrumental: {
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      label: 'Co-host share'
+    },
+    setlist: [
+      { title: 'Intro & disclaimers', note: 'Set audience expectations' },
+      { title: 'Watch together', note: 'Sync playback' },
+      { title: 'Mark clips', note: 'Flag best reactions' },
+    ],
+  },
+  {
+    id: 'retro-react',
+    title: 'Retro Anime Rewatch',
+    host: 'Tomi Jo',
+    cohost: 'Akira',
+    city: 'Tokyo / Remote',
+    status: 'upcoming',
+    start: 'Tomorrow · 7:00 AM',
+    viewers: 98,
+    audienceCap: 500,
+    tags: ['nostalgia', 'live chat', 'movie night'],
+    hero: 'https://images.unsplash.com/photo-1520342868574-5fa3804e551c?auto=format&fit=crop&w=1200&q=80',
+    mainVideo: 'https://www.youtube.com/embed/P8Z3JPw4O6E?rel=0',
+    acapella: {
+      url: 'https://www.youtube.com/watch?v=P8Z3JPw4O6E',
+      label: 'Feature episode'
+    },
+    instrumental: {
+      url: 'https://www.youtube.com/watch?v=vTIIMJ9tUc8',
+      label: 'Co-host pick'
+    },
+    setlist: [
+      { title: 'Cold open', note: 'Countdown + intro' },
+      { title: 'Watch party', note: 'Reactions + polls' },
+      { title: 'Aftershow', note: 'Clip pulls + export' },
+    ],
+  },
+];
+
+const chatSeed = [
+  { name: 'Maya', text: 'Pause at 1:42 for that face 😂', type: 'chat' },
+  { name: 'Zed', text: 'Co-host, give us your take on this twist!', type: 'chat' },
+  { name: 'Pax', text: 'Mark this for the highlight reel', type: 'chat' },
+  { name: 'Lin', text: 'Audience wants a poll after this scene', type: 'chat' },
+];
+
+const app = document.getElementById('app');
+const toastEl = document.getElementById('toast');
+let monacoReady;
+let editorInstance;
+let currentUser = null;
+
+// Router helpers
+function navigateTo(route) { window.location.hash = route; }
+
+function parseRoute() {
+  const hash = window.location.hash.replace('#', '');
+  if (!hash) return { page: 'home', arg: null, params: new URLSearchParams() };
+  const [path, query = ''] = hash.split('?');
+  const [page, arg] = path.split('/');
+  return { page, arg, params: new URLSearchParams(query) };
+}
+
+// UI helpers
+function showToast(msg) {
+  if (!toastEl) return;
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  setTimeout(() => toastEl.classList.remove('show'), 2000);
+}
+
+function youtubeToEmbed(url) {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const short = trimmed.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/);
+  const long = trimmed.match(/[?&]v=([a-zA-Z0-9_-]{6,})/);
+  const embed = trimmed.match(/embed\/([a-zA-Z0-9_-]{6,})/);
+  const id = (short && short[1]) || (long && long[1]) || (embed && embed[1]);
+  if (!id) return null;
+  return `https://www.youtube.com/embed/${id}?rel=0`;
+}
+
+function mixBackground(val) {
+  return `linear-gradient(90deg, #ff4668 0%, #ff4668 ${val}%, #00c2ff ${val}%, #00c2ff 100%)`;
+}
+
+function updateNavActive(page) {
+  document.querySelectorAll('.nav-btn').forEach(btn => {
+    const dest = btn.getAttribute('data-nav');
+    btn.classList.toggle('nav-btn-active', dest === page);
+  });
+}
+
+// Rendering
+function renderHome(mode = 'home') {
+  const filtered = mode === 'upcoming'
+    ? events.filter(e => e.status !== 'live')
+    : events.filter(e => e.status === 'live');
+
+  app.innerHTML = `
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="pill-soft">${mode === 'upcoming' ? 'Schedule a reaction' : 'Live now'}</div>
+        <h1>${mode === 'upcoming' ? 'Prep your room before going live' : 'React, DJ, host an audience, record it all'}</h1>
+        <p class="section-sub">Paste a YouTube link or drop audio/visuals, invite up to 500 viewers, co-host with a creator, and capture the full show.</p>
+        <div class="hero-actions">
+          <button class="btn btn-primary" id="heroStart">Start a reaction room</button>
+          <button class="btn btn-ghost" id="heroTour">See how it works</button>
+        </div>
+        <div class="hero-metrics">
+          <span class="pill-soft">2 host seats + sync</span>
+          <span class="pill-soft">Audience optional (0–500)</span>
+          <span class="pill-soft">Record-ready clips & DJ sets</span>
+        </div>
+      </div>
+      <div class="hero-panel">
+        <div class="hero-glow"></div>
+        <div class="hero-card">
+          <div class="flex-between" style="align-items:flex-start;">
+            <div>
+              <div class="label">Featured room</div>
+              <div class="card-title">${events[0].title}</div>
+              <div class="card-sub">${events[0].city}</div>
+            </div>
+            <span class="pill pill-live">Live</span>
+          </div>
+          <div class="mini-player" style="margin-top:8px;">
+            <iframe src="${events[0].mainVideo}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+          </div>
+          <div class="tag-row" style="margin-top:8px;">
+            ${events[0].tags.slice(0,3).map(t => `<span class="tag">${t}</span>`).join('')}
+          </div>
+          <div class="graffiti-ribbon" aria-hidden="true">
+            <span>AI Council</span>
+            <span>Original</span>
+            <span>Graffiti</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel graffiti-panel">
+      <div class="graffiti-top">
+        <div>
+          <div class="label">Original AI council art</div>
+          <h3 class="graffiti-title">Council walls · Signal burst</h3>
+          <p class="section-sub">Hand-drawn, AI-assisted graffiti accents to give the room a street-level energy.</p>
+        </div>
+        <div class="graffiti-chips">
+          <span class="pill-soft">Neon mesh</span>
+          <span class="pill-soft">Ink drips</span>
+          <span class="pill-soft">Circuit tags</span>
+        </div>
+      </div>
+      <div class="graffiti-art">
+        <svg viewBox="0 0 400 140" role="img" aria-label="AI council graffiti illustration">
+          <defs>
+            <linearGradient id="spray" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#ff4668" />
+              <stop offset="50%" stop-color="#00c2ff" />
+              <stop offset="100%" stop-color="#4be1a0" />
+            </linearGradient>
+            <radialGradient id="halo" cx="50%" cy="50%" r="60%">
+              <stop offset="0%" stop-color="rgba(255,255,255,0.45)" />
+              <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+            </radialGradient>
+          </defs>
+          <rect x="0" y="0" width="400" height="140" fill="url(#halo)" opacity="0.4" />
+          <path d="M30 90 C80 30, 140 30, 190 90 S310 150, 360 90" fill="none" stroke="url(#spray)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M60 110 Q90 70 120 110 T180 110" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="6" stroke-linecap="round" />
+          <circle cx="120" cy="50" r="12" fill="url(#spray)" />
+          <circle cx="240" cy="40" r="8" fill="rgba(255,255,255,0.5)" />
+          <circle cx="280" cy="80" r="14" fill="url(#spray)" opacity="0.8" />
+          <path d="M210 70 q20 -20 40 0 t40 0" fill="none" stroke="rgba(255,255,255,0.3)" stroke-width="5" stroke-linecap="round" />
+          <text x="24" y="70" fill="#0a0f1f" font-size="24" font-family="Space Grotesk, sans-serif" font-weight="700" opacity="0.7">AI</text>
+          <text x="52" y="124" fill="#0a0f1f" font-size="22" font-family="Space Grotesk, sans-serif" font-weight="700" opacity="0.5">council</text>
+        </svg>
+      </div>
+    </section>
+
+    <section class="panel graffiti-panel">
+      <div class="graffiti-top">
+        <div>
+          <div class="label">Influencer reaction rig</div>
+          <h3 class="graffiti-title">Mic stand · Headphones · Neon set</h3>
+          <p class="section-sub">Show the host on-cam with mic and cans while the movie or DJ set runs.</p>
+        </div>
+        <div class="graffiti-chips">
+          <span class="pill-soft">Face cam</span>
+          <span class="pill-soft">Reaction set</span>
+          <span class="pill-soft">Graffiti neon</span>
+        </div>
+      </div>
+      <div class="graffiti-art">
+        <svg viewBox="0 0 400 140" role="img" aria-label="Influencer reaction setup">
+          <defs>
+            <linearGradient id="rig" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#00c2ff" />
+              <stop offset="100%" stop-color="#ff4668" />
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="400" height="140" fill="#050a16" />
+          <circle cx="80" cy="70" r="46" fill="url(#rig)" opacity="0.25" />
+          <path d="M50 70 q30 -40 60 0 q-30 40 -60 0" fill="none" stroke="url(#rig)" stroke-width="10" stroke-linecap="round" />
+          <circle cx="80" cy="70" r="18" fill="#0b1224" stroke="url(#rig)" stroke-width="4" />
+          <rect x="170" y="40" width="110" height="70" rx="12" fill="#0c1020" stroke="url(#rig)" stroke-width="3" />
+          <rect x="180" y="50" width="90" height="50" rx="8" fill="#0f182e" />
+          <circle cx="190" cy="110" r="6" fill="#4be1a0" />
+          <path d="M280 35 l12 -6 v82 l-12 -6" fill="#0c1020" stroke="url(#rig)" stroke-width="3" />
+          <path d="M300 30 l20 12 v60 l-20 12" fill="#0b1224" stroke="rgba(255,255,255,0.2)" stroke-width="3" />
+          <circle cx="310" cy="92" r="8" fill="#ff4668" />
+          <circle cx="310" cy="64" r="6" fill="#00c2ff" />
+          <text x="192" y="78" fill="#7ed6ff" font-size="12" font-family="Manrope, sans-serif">LIVE</text>
+          <text x="192" y="94" fill="#9ca7c6" font-size="10" font-family="Manrope, sans-serif">Reaction + DJ</text>
+        </svg>
+      </div>
+    </section>
+
+    <section class="panel settings-panel">
+      <div class="settings-grid">
+        <div>
+              <div class="label">View</div>
+          <div class="settings-row">
+            <label><input type="radio" name="viewMode" value="home" ${mode === 'home' ? 'checked' : ''}> Live now</label>
+            <label><input type="radio" name="viewMode" value="upcoming" ${mode === 'upcoming' ? 'checked' : ''}> Upcoming</label>
+          </div>
+        </div>
+        <div>
+          <div class="label">Audio preference</div>
+          <select id="audPref" class="input">
+            <option>Balanced mix</option>
+            <option>Vocal-forward</option>
+            <option>Instrumental-focused</option>
+          </select>
+        </div>
+        <div>
+          <div class="label">Audience size preview</div>
+          <input type="range" min="50" max="500" value="${filtered[0]?.viewers || 200}" class="slider" id="audienceSlider" />
+          <div class="muted" id="audienceHint"></div>
+        </div>
+        <div>
+          <div class="label">Notifications</div>
+          <div class="settings-row">
+            <label><input type="checkbox" id="notifyChat" checked> Chat pings</label>
+            <label><input type="checkbox" id="notifyExport"> Export reminders</label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-head">
+      <div>
+        <h1>${mode === 'upcoming' ? 'Upcoming reaction & DJ rooms' : 'Live reaction and DJ channels'}</h1>
+        <div class="section-sub">Drop a YouTube link or upload MP3/WAV + visuals, react live or solo, invite viewers up to 500, and record everything.</div>
+      </div>
+      <div class="section-sub">${mode === 'upcoming' ? 'Pre-load links, audio, visuals, co-hosts, and invites before going live.' : 'Click any room to watch, react, or host a live set.'}</div>
+    </section>
+    <div class="event-grid">
+      ${filtered.map(renderEventCard).join('')}
+    </div>
+  `;
+
+  document.querySelectorAll('[data-event-id]').forEach(el => {
+    el.addEventListener('click', () => navigateTo(`live/${el.getAttribute('data-event-id')}`));
+  });
+
+  wireHomeSettings();
+}
+
+function wireHomeSettings() {
+  const audPref = document.getElementById('audPref');
+  const audienceSlider = document.getElementById('audienceSlider');
+  const audienceHint = document.getElementById('audienceHint');
+  const heroStart = document.getElementById('heroStart');
+  const heroTour = document.getElementById('heroTour');
+
+  document.querySelectorAll('input[name="viewMode"]').forEach(radio => {
+    radio.onchange = (e) => {
+      const val = e.target.value;
+      navigateTo(val === 'home' ? 'home' : 'upcoming');
+    };
+  });
+
+  if (audPref) {
+    audPref.onchange = (e) => showToast(`Audio preference: ${e.target.value}`);
+  }
+
+  if (audienceSlider && audienceHint) {
+    const updateHint = (val) => {
+      audienceSlider.style.background = mixBackground(val / 5);
+      audienceHint.textContent = `${Number(val).toLocaleString()} viewers expected`;
+    };
+    updateHint(audienceSlider.value);
+    audienceSlider.oninput = (e) => updateHint(e.target.value);
+  }
+
+  if (heroStart) heroStart.onclick = () => navigateTo(`live/${events[0].id}?experience=offline`);
+  if (heroTour) heroTour.onclick = () => showToast('Paste a YouTube link, seat a co-host, react live or solo.');
+}
+
+function renderEventCard(event) {
+  const pillClass = event.status === 'live' ? 'pill pill-live' : 'pill pill-upcoming';
+  const pillText = event.status === 'live' ? 'Live' : 'Scheduled';
+  const viewers = `${event.viewers.toLocaleString()} watching`;
+
+  return `
+    <article class="card" data-event-id="${event.id}">
+      <div class="card-thumb">
+        <span class="${pillClass}">${pillText}</span>
+        <span class="pill pill-viewers">${viewers}</span>
+        <img src="${event.hero}" alt="${event.title}" loading="lazy" />
+      </div>
+      <div class="card-body">
+        <div class="card-title">${event.title}</div>
+        <div class="card-sub">Host: <strong>${event.host}</strong> · ${event.city}</div>
+        <div class="card-sub">${event.start}</div>
+        <div class="tag-row">
+          ${event.tags.map(t => `<span class="tag">${t}</span>`).join('')}
+        </div>
+      </div>
+      <div class="card-body" style="padding-top:0;">
+        <div class="card-footer">
+          <span>Reaction room ready</span>
+          <button class="btn btn-primary">Enter room</button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderStudios() {
+  app.innerHTML = `
+    <section class="section-head">
+      <div>
+        <h1>Studios & remote-ready rooms</h1>
+        <div class="section-sub">Hybrid spaces with audience capture, talkback, and export-ready routing.</div>
+      </div>
+    </section>
+    <div class="event-grid">
+      ${studios.map(renderStudioCard).join('')}
+    </div>
+  `;
+}
+
+function renderStudioCard(studio) {
+  return `
+    <article class="card">
+      <div class="card-body">
+        <div class="card-title">${studio.name}</div>
+        <div class="card-sub">Room ${studio.room} · ${studio.level}</div>
+        <div class="card-sub">Capacity ${studio.capacity} · ${studio.vibe}</div>
+        <div class="card-footer">
+          <span class="tag">Talkback + crowd mics</span>
+          <button class="btn btn-ghost">Hold slot</button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderGame() {
+  const pads = [
+    { id: 'kick', key: 'A', label: 'Kick', hint: 'Anchor the downbeat', color: '#4be1a0' },
+    { id: 'snare', key: 'S', label: 'Snare', hint: 'Snap the backbeat', color: '#00c2ff' },
+    { id: 'vox', key: 'J', label: 'Vox', hint: 'Punchy ad-libs', color: '#ff4668' },
+    { id: 'fx', key: 'K', label: 'FX', hint: 'Risers + impacts', color: '#f2c86b' },
+  ];
+  const keyMap = pads.reduce((acc, pad) => ({ ...acc, [pad.key.toLowerCase()]: pad.id }), {});
+  const ROUND_SECONDS = 45;
+  const BASE_WINDOW = 2300;
+  const MIN_WINDOW = 1100;
+
+  let score = 0;
+  let streak = 0;
+  let best = Number(localStorage?.getItem('reactstageArcadeBest') || 0);
+  let target = null;
+  let playing = false;
+  let roundTimer = null;
+  let targetTimer = null;
+
+  const existingCleanup = window._arcadeCleanup;
+  if (existingCleanup) existingCleanup();
+
+  app.innerHTML = `
+    <section class="hero game-hero">
+      <div class="hero-copy">
+        <div class="pill-soft">Arcade · Reflex</div>
+        <h1>Beat Grid — tap the flashing pad</h1>
+        <p class="section-sub">45 second runs. Hit the lit pad before the cue fades. Keys: A · S · J · K.</p>
+        <div class="hero-actions">
+          <button class="btn btn-primary" id="startGame">Start run</button>
+          <button class="btn btn-ghost" id="resetGame">Reset</button>
+        </div>
+        <div class="hero-metrics">
+          <span class="pill-soft">Mobile: tap pads</span>
+          <span class="pill-soft">Desktop: A · S · J · K</span>
+          <span class="pill-soft">Speed ramps as you hit</span>
+        </div>
+      </div>
+      <div class="hero-panel game-hero-panel">
+        <div class="label">Session HUD</div>
+        <div class="hud-grid">
+          <div class="hud-tile">
+            <div class="muted">Score</div>
+            <div class="stat-xl" id="scoreVal">0</div>
+          </div>
+          <div class="hud-tile">
+            <div class="muted">Streak</div>
+            <div class="stat-xl" id="streakVal">0</div>
+          </div>
+          <div class="hud-tile">
+            <div class="muted">Best</div>
+            <div class="stat-xl" id="bestVal">${best}</div>
+          </div>
+          <div class="hud-tile">
+            <div class="muted">Difficulty</div>
+            <div class="stat-xl" id="difficultyVal">Chill</div>
+          </div>
+        </div>
+        <div class="timer-shell" aria-live="polite">
+          <div class="timer-fill" id="timerFill"></div>
+          <div class="timer-label" id="timerText">45s ready</div>
+        </div>
+        <div class="target-callout" id="targetLabel">Press start to get a target</div>
+      </div>
+    </section>
+
+    <section class="panel game-shell">
+      <div class="flex-between">
+        <div>
+          <h3 style="margin:0;">Beat pads</h3>
+          <div class="section-sub">Hit the pad that lights up before the timer bar drains. Build streaks to speed it up.</div>
+        </div>
+        <span class="pill-soft" id="gameStatus">Waiting</span>
+      </div>
+      <div class="pad-grid">
+        ${pads.map(pad => `
+          <button class="pad" data-pad="${pad.id}" data-key="${pad.key}" style="--pad-accent:${pad.color};">
+            <div class="pad-top">
+              <span class="pad-key">${pad.key}</span>
+              <span class="pad-label">${pad.label}</span>
+            </div>
+            <div class="pad-hint">${pad.hint}</div>
+          </button>
+        `).join('')}
+      </div>
+      <div class="game-log" id="gameLog" aria-live="polite">
+        <div class="muted">Status messages land here.</div>
+      </div>
+    </section>
+  `;
+
+  const startBtn = document.getElementById('startGame');
+  const resetBtn = document.getElementById('resetGame');
+  const scoreVal = document.getElementById('scoreVal');
+  const streakVal = document.getElementById('streakVal');
+  const bestVal = document.getElementById('bestVal');
+  const difficultyVal = document.getElementById('difficultyVal');
+  const timerFill = document.getElementById('timerFill');
+  const timerText = document.getElementById('timerText');
+  const targetLabel = document.getElementById('targetLabel');
+  const gameStatus = document.getElementById('gameStatus');
+  const padEls = Array.from(document.querySelectorAll('.pad'));
+  const logEl = document.getElementById('gameLog');
+
+  const updateStats = () => {
+    if (scoreVal) scoreVal.textContent = score;
+    if (streakVal) streakVal.textContent = streak;
+    if (bestVal) bestVal.textContent = best;
+  };
+
+  const log = (text) => {
+    if (!logEl) return;
+    logEl.insertAdjacentHTML('afterbegin', `<div class="log-line">${text}</div>`);
+    const max = 6;
+    while (logEl.children.length > max) {
+      logEl.removeChild(logEl.lastChild);
+    }
+  };
+
+  const setGameStatus = (text) => {
+    if (gameStatus) gameStatus.textContent = text;
+  };
+
+  const stopTimers = () => {
+    clearInterval(roundTimer);
+    clearTimeout(targetTimer);
+    roundTimer = null;
+    targetTimer = null;
+  };
+
+  const stopRun = (reason = 'Round complete') => {
+    playing = false;
+    stopTimers();
+    target = null;
+    padEls.forEach(el => el.classList.remove('active-target', 'hit', 'miss'));
+    if (targetLabel) targetLabel.textContent = reason;
+    setGameStatus(reason);
+    if (timerText) timerText.textContent = '45s ready';
+    if (timerFill) timerFill.style.width = '0%';
+  };
+
+  const windowMs = () => Math.max(MIN_WINDOW, BASE_WINDOW - (score * 18));
+
+  const setTarget = () => {
+    clearTimeout(targetTimer);
+    target = pads[Math.floor(Math.random() * pads.length)];
+    padEls.forEach(el => {
+      el.classList.toggle('active-target', el.dataset.pad === target.id);
+      el.classList.remove('hit', 'miss');
+    });
+    if (targetLabel) targetLabel.textContent = `Hit ${target.label} (${target.key})`;
+    setGameStatus('Cue up');
+    const ms = windowMs();
+    if (difficultyVal) difficultyVal.textContent = ms <= 1400 ? 'Frenzy' : ms <= 1800 ? 'Hype' : 'Chill';
+    targetTimer = setTimeout(() => {
+      if (!playing) return;
+      streak = 0;
+      updateStats();
+      log(`Missed the ${target.label} cue`);
+      setTarget();
+    }, ms);
+  };
+
+  const updateTimerUI = (timeLeft) => {
+    const percent = (timeLeft / ROUND_SECONDS) * 100;
+    if (timerFill) timerFill.style.width = `${percent}%`;
+    if (timerText) timerText.textContent = `${timeLeft}s left`;
+  };
+
+  const startRun = () => {
+    stopRun('Round armed');
+    score = 0;
+    streak = 0;
+    playing = true;
+    updateStats();
+    updateTimerUI(ROUND_SECONDS);
+    setGameStatus('Go time');
+    setTarget();
+    let timeLeft = ROUND_SECONDS;
+    roundTimer = setInterval(() => {
+      timeLeft -= 1;
+      updateTimerUI(Math.max(timeLeft, 0));
+      if (timeLeft <= 0) {
+        stopRun('Time up');
+        showToast(`Run ended · score ${score}`);
+      }
+    }, 1000);
+  };
+
+  const flashPad = (padId, type) => {
+    const el = padEls.find(p => p.dataset.pad === padId);
+    if (!el) return;
+    el.classList.remove('hit', 'miss');
+    void el.offsetWidth; // restart animation
+    el.classList.add(type);
+    setTimeout(() => el.classList.remove(type), 280);
+  };
+
+  const handlePad = (padId) => {
+    if (!playing) {
+      showToast('Hit start to begin the run');
+      return;
+    }
+    if (!target) return;
+    if (padId === target.id) {
+      score += 1;
+      streak += 1;
+      best = Math.max(best, score);
+      localStorage?.setItem('reactstageArcadeBest', String(best));
+      updateStats();
+      flashPad(padId, 'hit');
+      log(`On beat: ${target.label} +1`);
+      setTarget();
+    } else {
+      streak = 0;
+      updateStats();
+      flashPad(padId, 'miss');
+      log(`Off beat on ${padId.toUpperCase()}`);
+    }
+  };
+
+  padEls.forEach(el => {
+    el.onclick = () => handlePad(el.dataset.pad);
+  });
+
+  const keyHandler = (e) => {
+    const padId = keyMap[e.key.toLowerCase()];
+    if (padId) {
+      e.preventDefault();
+      handlePad(padId);
+    }
+  };
+
+  document.removeEventListener('keydown', window._arcadeKeyHandler || (() => {}));
+  window._arcadeKeyHandler = keyHandler;
+  document.addEventListener('keydown', keyHandler);
+
+  const teardown = () => {
+    stopTimers();
+    document.removeEventListener('keydown', keyHandler);
+  };
+
+  window._arcadeCleanup = teardown;
+
+  if (startBtn) startBtn.onclick = startRun;
+  if (resetBtn) resetBtn.onclick = () => {
+    stopRun('Reset');
+    score = 0;
+    streak = 0;
+    updateStats();
+    log('Reset the board');
+  };
+}
+
+function renderLive(eventId, params = new URLSearchParams()) {
+  const event = events.find(e => e.id === eventId) || events[0];
+  const chat = [...chatSeed];
+  const experienceParam = params.get('experience') || params.get('role');
+  const experience = ['viewer', 'host', 'offline'].includes(experienceParam) ? experienceParam : 'viewer';
+
+  app.innerHTML = `
+    <section class="live-shell experience-${experience}" id="liveShell">
+      <div class="experience-panel">
+        <div>
+          <div class="label">Choose experience</div>
+          <div class="experience-toggle" id="experienceToggle">
+            <button class="pill-toggle ${experience === 'viewer' ? 'active' : ''}" data-experience="viewer">Viewer stage</button>
+            <button class="pill-toggle ${experience === 'host' ? 'active' : ''}" data-experience="host">Host deck</button>
+            <button class="pill-toggle ${experience === 'offline' ? 'active' : ''}" data-experience="offline">Offline creation</button>
+          </div>
+        </div>
+        <div class="meta-row">
+          <span class="pill-soft" id="experienceStatus">${experience === 'host' ? 'Host deck (controls + recording)' : experience === 'offline' ? 'Offline creation room (prep before broadcast)' : 'Viewer stage (watch + react)'}</span>
+          <span class="badge" id="recordingBadge">Recording standby</span>
+          <button class="btn btn-ghost" id="enterHost">Host: start interacting</button>
+        </div>
+      </div>
+
+      <section class="live-layout">
+        <div class="stack" style="gap:14px;">
+          <div class="panel">
+          <div class="flex-between">
+            <div class="host">
+              <div class="avatar">${event.host.slice(0,2).toUpperCase()}</div>
+              <div>
+                <div>${event.host}</div>
+                <div class="muted">Co-host: ${event.cohost || 'Open seat'} · ${event.city}</div>
+              </div>
+            </div>
+            <div class="stat-chip" id="audienceChip"><span class="stat-dot"></span>${Math.min(event.viewers, event.audienceCap || 500).toLocaleString()} watching</div>
+          </div>
+          <div class="live-video">
+            <iframe id="mainPlayer" src="${event.mainVideo}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+          </div>
+          <div class="flex-between">
+            <span class="badge ${event.status === 'live' ? 'badge-live' : ''}">Mode: <span id="modeLabel">${experience === 'offline' ? 'Offline practice' : 'Reaction + audience'}</span></span>
+            <span class="pill-soft" id="liveStatus">${experience === 'offline' ? 'Offline creation' : `${event.audienceCap || 500} cap audience`}</span>
+          </div>
+          <div class="stack viewer-only">
+            <h2>${event.title}</h2>
+            <div class="muted">Viewer side: lean back, react, and follow the show.</div>
+            <div class="tag-row">
+              ${event.tags.map(t => `<span class="tag">${t}</span>`).join('')}
+            </div>
+          </div>
+
+          <div class="host-only">
+            <div class="stack">
+              <h2>Host dashboard</h2>
+              <div class="muted">Paste a YouTube link, seat a co-host, and record your reaction with or without an audience.</div>
+            </div>
+            <div class="controls-grid">
+              <div class="control-card">
+                <div class="label">Host YouTube input</div>
+                <input class="input" id="acapellaUrl" placeholder="YouTube link to react to" value="${event.acapella.url}" />
+                <div class="mini-player"><iframe id="acapellaPlayer" src="${youtubeToEmbed(event.acapella.url)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>
+                <div class="flex-between">
+                  <span class="muted">Loaded: <strong id="acapellaLabel">${event.acapella.label}</strong></span>
+                  <button class="btn btn-ghost" id="loadAcapella">Load</button>
+                </div>
+              </div>
+              <div class="control-card">
+                <div class="label">Co-host / second angle</div>
+                <input class="input" id="instrumentalUrl" placeholder="Co-host YouTube link or cam feed" value="${event.instrumental.url}" />
+                <div class="mini-player"><iframe id="instrumentalPlayer" src="${youtubeToEmbed(event.instrumental.url)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>
+                <div class="flex-between">
+                  <span class="muted">Loaded: <strong id="instrumentalLabel">${event.instrumental.label}</strong></span>
+                  <button class="btn btn-ghost" id="loadInstrumental">Load</button>
+                </div>
+              </div>
+              <div class="control-card">
+                <div class="label">Focus control</div>
+                <input type="range" min="0" max="100" value="50" class="slider" id="mixSlider" />
+                <div class="flex-between">
+                  <span class="muted">Balance: <strong id="mixBalance">50% host · 50% co-host</strong></span>
+                  <button class="btn btn-ghost" id="swapBtn">Swap</button>
+                </div>
+                <div class="muted">Pick which source the audience hears more of.</div>
+              </div>
+              <div class="control-card">
+                <div class="label">Audience + recording</div>
+                <div class="flex-between">
+                  <span class="muted">Recording: <strong id="recStatus">Standby</strong></span>
+                  <button class="btn btn-primary" id="toggleRecord">Record reaction</button>
+                </div>
+                <div class="flex-between">
+                  <span class="muted">Invite link ready for guests</span>
+                  <button class="btn btn-ghost" id="inviteBtn">Invite audience</button>
+                </div>
+                <div class="flex-between">
+                  <span class="muted">Audience mode</span>
+                  <button class="btn btn-ghost" id="toggleAudience">Audience on (max ${event.audienceCap || 500})</button>
+                </div>
+                <button class="btn btn-ghost" id="exportBtn">Mark this take for export</button>
+              </div>
+              <div class="control-card">
+                <div class="label">Collaboration</div>
+                <input class="input" id="cohostName" placeholder="Co-host name" value="${event.cohost || ''}" />
+                <div class="flex-between">
+                  <span class="muted">Send co-host the private link</span>
+                  <button class="btn btn-ghost" id="inviteCohost">Copy co-host link</button>
+                </div>
+                <div class="muted">Two-host collaboration with a 500 member audience or solo recording.</div>
+              </div>
+              <div class="control-card">
+                <div class="label">Host camera</div>
+                <div class="cam-shell">
+                  <video id="hostCam" class="cam-preview" playsinline muted></video>
+                  <div class="cam-overlay" id="camOverlay">Camera off</div>
+                </div>
+                <div class="settings-row">
+                  <button class="btn btn-ghost" id="startCam">Start camera</button>
+                  <button class="btn btn-primary" id="recordCam">Record cam</button>
+                </div>
+                <div class="flex-between">
+                  <span class="muted" id="camStatus">Camera off</span>
+                  <a class="btn btn-ghost" id="downloadCam" download="reactstage-host.webm" style="display:none;">Download clip</a>
+                </div>
+                <div class="muted">Record your face/crowd/room while the show plays.</div>
+              </div>
+              <div class="control-card">
+                <div class="label">Host account</div>
+                <input class="input" id="authEmail" type="email" placeholder="Email" value="${currentUser?.email || ''}" />
+                <input class="input" id="authPassword" type="password" placeholder="Password" />
+                <div class="settings-row">
+                  <button class="btn btn-primary" id="authSave">${currentUser ? 'Update' : 'Create account'}</button>
+                  <button class="btn btn-ghost" id="authLogout">Sign out</button>
+                </div>
+                <div class="muted" id="authStatus">${currentUser ? `Signed in as ${currentUser.email}` : 'Saved locally for this session only.'}</div>
+              </div>
+              <div class="control-card">
+                <div class="label">Comment access</div>
+                <div class="settings-row">
+                  <label><input type="checkbox" id="requireAccount" /> Require account to comment</label>
+                </div>
+                <div class="muted">Viewers need an email + password to post chat when enabled.</div>
+              </div>
+              <div class="control-card">
+                <div class="label">DJ audio (mp3 / wav)</div>
+                <input class="input" id="djAudioUrl" placeholder="Audio link (.mp3/.wav) or leave blank to upload" />
+                <input class="input" id="djAudioFile" type="file" accept="audio/*" />
+                <div class="audio-player">
+                  <audio id="djAudioPlayer" controls></audio>
+                </div>
+                <button class="btn btn-ghost" id="loadDjAudio">Load audio</button>
+              </div>
+              <div class="control-card">
+                <div class="label">Visuals (video/image)</div>
+                <input class="input" id="visualsUrl" placeholder="Visuals link (.mp4/.webm/.jpg/.png)" />
+                <input class="input" id="visualsFile" type="file" accept="video/*,image/*" />
+                <div class="visuals-player">
+                  <video id="visualsPlayer" controls playsinline muted></video>
+                </div>
+                <button class="btn btn-ghost" id="loadVisuals">Load visuals</button>
+              </div>
+              <div class="control-card">
+                <div class="label">SFX + mastering</div>
+                <div class="meta-row">
+                  <label class="muted">DJ pan</label>
+                  <input type="range" min="-1" max="1" step="0.1" value="0" class="slider" id="djPanSlider" />
+                </div>
+                <div class="meta-row">
+                  <label class="muted">Master level</label>
+                  <input type="range" min="0" max="1.5" step="0.05" value="1" class="slider" id="masterGainSlider" />
+                </div>
+                <div class="sfx-grid">
+                  <button class="btn btn-ghost sfx-btn" data-sfx="air">Airhorn</button>
+                  <button class="btn btn-ghost sfx-btn" data-sfx="rise">Riser</button>
+                  <button class="btn btn-ghost sfx-btn" data-sfx="impact">Impact</button>
+                </div>
+                <div class="spin-table" id="spinTable">
+                  <div class="spin-disc" id="spinDisc"></div>
+                  <button class="btn btn-ghost" id="spinToggle">Spin table</button>
+                </div>
+                <div class="muted">Panning and SFX apply to uploaded DJ audio + SFX. YouTube iframes mix over each other separately.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+          <div class="panel offline-only" id="offlinePanel">
+            <div class="flex-between">
+              <div>
+                <h3 style="margin:0;">Offline creation room</h3>
+                <div class="muted">Record without an audience and stage links before you go live.</div>
+              </div>
+              <span class="offline-status" id="offlineStatus">${experience === 'offline' ? 'Offline sequence ready' : 'Offline standby'}</span>
+            </div>
+            <div class="offline-grid">
+              <div class="control-card">
+                <div class="label">Offline clip A</div>
+                <input class="input" id="creationAUrl" placeholder="YouTube link for clip A" value="${event.acapella.url}" />
+                <div class="mini-player"><iframe id="creationAPlayer" src="${youtubeToEmbed(event.acapella.url)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>
+              </div>
+              <div class="control-card">
+                <div class="label">Offline clip B</div>
+                <input class="input" id="creationBUrl" placeholder="YouTube link for clip B" value="${event.instrumental.url}" />
+                <div class="mini-player"><iframe id="creationBPlayer" src="${youtubeToEmbed(event.instrumental.url)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>
+              </div>
+            </div>
+            <div class="flex-between">
+              <div class="muted">Sequence: <strong id="sequenceHint">Not started</strong></div>
+              <div class="hero-actions">
+                <button class="btn btn-ghost" id="startOffline">Record offline</button>
+                <button class="btn btn-primary" id="pushToLive">Push to live room</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack" style="gap:14px;">
+          <div class="panel panel-quiet">
+            <div class="flex-between">
+              <h3 style="margin:0;">Plan & timestamps</h3>
+              <button class="btn btn-ghost" id="backLink">Back to events</button>
+            </div>
+            <ul class="list">
+              ${event.setlist.map(item => `
+                <li>
+                  <div>
+                    <div>${item.title}</div>
+                    <div class="muted">${item.note}</div>
+                  </div>
+                  <span class="pill-soft">Ready</span>
+                </li>
+              `).join('')}
+            </ul>
+          </div>
+
+          <div class="panel">
+            <div class="flex-between">
+              <h3 style="margin:0;">Audience lounge</h3>
+              <div class="pill-soft">${event.viewers.toLocaleString()} tuned in</div>
+            </div>
+          <div class="chat-box" id="chatBox">
+            ${chat.map(line => renderChatLine(line)).join('')}
+          </div>
+          <div class="chat-input-row">
+            <input class="input" id="chatInput" placeholder="Drop a message or reaction" />
+            <button class="btn btn-primary" id="sendChat">Send</button>
+          </div>
+          <div class="chat-auth">
+            <div class="settings-row">
+              <input class="input" id="viewerEmail" type="email" placeholder="Email for chat" />
+              <input class="input" id="viewerPassword" type="password" placeholder="Password" />
+            </div>
+            <div class="settings-row">
+              <button class="btn btn-ghost" id="viewerSignIn">Sign in</button>
+              <button class="btn btn-ghost" id="viewerSignOut">Sign out</button>
+              <span class="pill-soft" id="viewerStatus">Guest</span>
+            </div>
+          </div>
+          <div class="tag-row">
+            <button class="btn btn-ghost reaction" data-reaction="🔥">🔥 Hype</button>
+            <button class="btn btn-ghost reaction" data-reaction="🙌">🙌 Lift</button>
+            <button class="btn btn-ghost reaction" data-reaction="💜">💜 Smooth</button>
+          </div>
+          </div>
+
+          <div class="panel panel-quiet host-only">
+            <div class="flex-between">
+              <h3 style="margin:0;">Show notes (VS Code editor)</h3>
+              <div class="pill-soft">Autosave locally</div>
+            </div>
+            <div id="codeEditor" class="code-editor" aria-label="VS Code editor for show notes"></div>
+          </div>
+        </div>
+      </section>
+    </section>
+  `;
+
+  wireLiveHandlers(event, chat, experience);
+  mountMonacoEditor();
+}
+
+function renderChatLine(line) {
+  return `<div class="chat-line"><span class="chat-name">${line.name}</span>: <span class="${line.type === 'bid' ? 'chat-bid' : 'chat-text'}">${line.text}</span></div>`;
+}
+
+// Event wiring for live view
+function wireLiveHandlers(event, chat, initialExperience = 'viewer') {
+  const liveShell = document.getElementById('liveShell');
+  const liveStatus = document.getElementById('liveStatus');
+  const modeLabel = document.getElementById('modeLabel');
+  const experienceStatus = document.getElementById('experienceStatus');
+  const recordingBadge = document.getElementById('recordingBadge');
+  const experienceToggle = document.getElementById('experienceToggle');
+  const enterHost = document.getElementById('enterHost');
+  const audienceChip = document.getElementById('audienceChip');
+  const requireAccountToggle = document.getElementById('requireAccount');
+  const authEmail = document.getElementById('authEmail');
+  const authPassword = document.getElementById('authPassword');
+  const authSave = document.getElementById('authSave');
+  const authLogout = document.getElementById('authLogout');
+  const authStatus = document.getElementById('authStatus');
+  const chatInput = document.getElementById('chatInput');
+  const sendChat = document.getElementById('sendChat');
+  const viewerEmail = document.getElementById('viewerEmail');
+  const viewerPassword = document.getElementById('viewerPassword');
+  const viewerSignIn = document.getElementById('viewerSignIn');
+  const viewerSignOut = document.getElementById('viewerSignOut');
+  const viewerStatus = document.getElementById('viewerStatus');
+
+  let experience = initialExperience;
+  let recording = false;
+  let audienceEnabled = initialExperience !== 'offline';
+  let offlineSequence = experience === 'offline';
+  const audienceCap = event.audienceCap || 500;
+  let requireAccountForChat = false;
+
+  const updateAudienceUI = () => {
+    if (audienceChip) {
+      const count = audienceEnabled ? Math.min(event.viewers, audienceCap).toLocaleString() : 'Audience off';
+      audienceChip.innerHTML = `<span class="stat-dot"></span>${audienceEnabled ? `${count} watching` : 'Solo record (audience off)'}`;
+    }
+    const toggleAudience = document.getElementById('toggleAudience');
+    if (toggleAudience) {
+      toggleAudience.textContent = audienceEnabled ? `Audience on (max ${audienceCap})` : 'Audience off (record only)';
+    }
+  };
+
+  const setExperience = (mode) => {
+    experience = mode;
+    if (liveShell) {
+      ['viewer', 'host', 'offline'].forEach(m => liveShell.classList.remove(`experience-${m}`));
+      liveShell.classList.add(`experience-${mode}`);
+    }
+    if (mode === 'offline') audienceEnabled = false;
+    if (experienceStatus) {
+      experienceStatus.textContent = mode === 'host'
+        ? 'Host deck (controls + recording)'
+        : mode === 'offline'
+          ? 'Offline creation room (prep before broadcast)'
+          : 'Viewer stage (watch + react)';
+    }
+    if (modeLabel) modeLabel.textContent = mode === 'offline'
+      ? 'Offline practice'
+      : (audienceEnabled ? 'Reaction + audience' : 'Reaction (solo)');
+    if (liveStatus) liveStatus.textContent = mode === 'offline' ? 'Offline creation' : `${audienceCap} cap audience`;
+    document.querySelectorAll('#experienceToggle .pill-toggle').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.experience === mode);
+    });
+    updateAudienceUI();
+  };
+
+  setExperience(experience);
+
+  if (experienceToggle) {
+    experienceToggle.querySelectorAll('.pill-toggle').forEach(btn => {
+      btn.onclick = () => setExperience(btn.dataset.experience);
+    });
+  }
+
+  if (enterHost) {
+    enterHost.onclick = () => {
+      setExperience('host');
+      showToast('Host deck armed. Load two YouTube sources.');
+    };
+  }
+
+  const mixSlider = document.getElementById('mixSlider');
+  const mixBalance = document.getElementById('mixBalance');
+  const acapellaUrl = document.getElementById('acapellaUrl');
+  const instrumentalUrl = document.getElementById('instrumentalUrl');
+  const acapellaPlayer = document.getElementById('acapellaPlayer');
+  const instrumentalPlayer = document.getElementById('instrumentalPlayer');
+  const acapellaLabel = document.getElementById('acapellaLabel');
+  const instrumentalLabel = document.getElementById('instrumentalLabel');
+  const djAudioUrl = document.getElementById('djAudioUrl');
+  const djAudioFile = document.getElementById('djAudioFile');
+  const djAudioPlayer = document.getElementById('djAudioPlayer');
+  const visualsUrl = document.getElementById('visualsUrl');
+  const visualsFile = document.getElementById('visualsFile');
+  const visualsPlayer = document.getElementById('visualsPlayer');
+  const djPanSlider = document.getElementById('djPanSlider');
+  const masterGainSlider = document.getElementById('masterGainSlider');
+  const spinToggle = document.getElementById('spinToggle');
+  const spinDisc = document.getElementById('spinDisc');
+  const hostCam = document.getElementById('hostCam');
+  const camOverlay = document.getElementById('camOverlay');
+  const startCam = document.getElementById('startCam');
+  const recordCam = document.getElementById('recordCam');
+  const camStatus = document.getElementById('camStatus');
+  const downloadCam = document.getElementById('downloadCam');
+  if (djAudioPlayer) djAudioPlayer.crossOrigin = 'anonymous';
+
+  function syncSlider(val) {
+    if (!mixSlider || !mixBalance) return;
+    mixSlider.style.background = mixBackground(val);
+    mixBalance.textContent = `${val}% host · ${100 - val}% co-host`;
+  }
+
+  syncSlider(50);
+  if (mixSlider) mixSlider.oninput = (e) => syncSlider(Number(e.target.value));
+
+  const swapBtn = document.getElementById('swapBtn');
+  if (swapBtn && acapellaUrl && instrumentalUrl) {
+    swapBtn.onclick = () => {
+      const aVal = acapellaUrl.value;
+      acapellaUrl.value = instrumentalUrl.value;
+      instrumentalUrl.value = aVal;
+      showToast('Swapped sources. Reload players to apply.');
+    };
+  }
+
+  const loadLocalAudio = (file) => {
+    if (!file || !djAudioPlayer) return;
+    const url = URL.createObjectURL(file);
+    djAudioPlayer.src = url;
+    djAudioPlayer.load();
+    showToast('Loaded local audio for DJ set');
+  };
+
+  const loadAudioUrl = (url) => {
+    if (!url || !djAudioPlayer) return showToast('Add an audio link or upload a file.');
+    djAudioPlayer.src = url;
+    djAudioPlayer.load();
+    showToast('Audio link loaded');
+  };
+
+  const loadVisualSrc = (src) => {
+    if (!visualsPlayer || !src) return showToast('Add a visuals file or link.');
+    const isImage = src.match(/\.(jpg|jpeg|png|gif|webp)$/i);
+    visualsPlayer.src = isImage ? '' : src;
+    visualsPlayer.poster = isImage ? src : '';
+    visualsPlayer.load();
+    showToast(isImage ? 'Visual poster loaded' : 'Visuals loaded');
+  };
+
+  const loadVisualFile = (file) => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    loadVisualSrc(url);
+  };
+
+  // Camera + recording (local only)
+  let camStream = null;
+  let camRecorder = null;
+  let camChunks = [];
+  let camRecording = false;
+
+  const setCamStatus = (text) => {
+    if (camStatus) camStatus.textContent = text;
+    if (camOverlay) camOverlay.textContent = camStream ? '' : 'Camera off';
+    if (camOverlay) camOverlay.style.display = camStream ? 'none' : 'grid';
+  };
+
+  const stopCamStream = () => {
+    camStream?.getTracks()?.forEach(t => t.stop());
+    camStream = null;
+    if (hostCam) hostCam.srcObject = null;
+    setCamStatus('Camera off');
+  };
+
+  const startCamera = () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('Camera not supported in this browser.');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+      .then(stream => {
+        camStream = stream;
+        if (hostCam) {
+          hostCam.srcObject = stream;
+          hostCam.muted = true;
+          hostCam.play().catch(() => {});
+        }
+        setCamStatus('Camera ready');
+      })
+      .catch(() => showToast('Could not access camera/mic.'));
+  };
+
+  const stopCamRecording = () => {
+    if (camRecorder && camRecording) camRecorder.stop();
+    camRecording = false;
+    if (recordCam) recordCam.textContent = 'Record cam';
+  };
+
+  const startCamRecording = () => {
+    if (!camStream) {
+      startCamera();
+      showToast('Camera starting… then try recording again.');
+      return;
+    }
+    camChunks = [];
+    try {
+      camRecorder = new MediaRecorder(camStream, { mimeType: 'video/webm;codecs=vp9,opus' });
+    } catch (e) {
+      camRecorder = new MediaRecorder(camStream);
+    }
+    camRecorder.ondataavailable = (ev) => {
+      if (ev.data.size > 0) camChunks.push(ev.data);
+    };
+    camRecorder.onstop = () => {
+      const blob = new Blob(camChunks, { type: 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      if (downloadCam) {
+        downloadCam.href = url;
+        downloadCam.style.display = 'inline-flex';
+        downloadCam.textContent = 'Download cam clip';
+      }
+      camChunks = [];
+      camRecording = false;
+      if (recordCam) recordCam.textContent = 'Record cam';
+      setCamStatus('Recording saved locally');
+    };
+    camRecorder.start();
+    camRecording = true;
+    if (recordCam) recordCam.textContent = 'Stop cam';
+    setCamStatus('Recording cam…');
+  };
+
+  // Simple Web Audio chain for DJ audio + SFX
+  const audioCtx = window.AudioContext ? new AudioContext() : null;
+  let djSource;
+  const djGainNode = audioCtx ? audioCtx.createGain() : null;
+  const djPanNode = audioCtx && audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+  if (audioCtx && djGainNode) {
+    if (djPanNode) djPanNode.connect(djGainNode);
+    else djGainNode.gain.value = 1;
+    djGainNode.connect(audioCtx.destination);
+  }
+
+  const ensureDjSource = () => {
+    if (!audioCtx || !djAudioPlayer) return;
+    if (djSource) return;
+    try {
+      djSource = audioCtx.createMediaElementSource(djAudioPlayer);
+      if (djPanNode) djSource.connect(djPanNode);
+      else djSource.connect(djGainNode || audioCtx.destination);
+    } catch (e) {
+      // Likely already connected; ignore.
+    }
+  };
+
+  const loadAcapella = document.getElementById('loadAcapella');
+  if (loadAcapella && acapellaUrl && acapellaPlayer && acapellaLabel) {
+    loadAcapella.onclick = () => {
+      const embed = youtubeToEmbed(acapellaUrl.value);
+      if (!embed) return showToast('Add a valid YouTube link for the host video.');
+      acapellaPlayer.src = embed;
+      acapellaLabel.textContent = 'Host video loaded';
+      showToast('Host video loaded');
+    };
+  }
+
+  const loadInstrumental = document.getElementById('loadInstrumental');
+  if (loadInstrumental && instrumentalUrl && instrumentalPlayer && instrumentalLabel) {
+    loadInstrumental.onclick = () => {
+      const embed = youtubeToEmbed(instrumentalUrl.value);
+      if (!embed) return showToast('Add a valid YouTube link for the co-host/secondary feed.');
+      instrumentalPlayer.src = embed;
+      instrumentalLabel.textContent = 'Co-host feed loaded';
+      showToast('Co-host/secondary loaded');
+    };
+  }
+
+  const loadDjAudio = document.getElementById('loadDjAudio');
+  if (loadDjAudio) {
+    loadDjAudio.onclick = () => {
+      if (djAudioFile?.files?.length) {
+        loadLocalAudio(djAudioFile.files[0]);
+      } else {
+        loadAudioUrl(djAudioUrl?.value?.trim());
+      }
+      ensureDjSource();
+      audioCtx?.resume?.();
+    };
+  }
+
+  if (djAudioFile) {
+    djAudioFile.onchange = () => {
+      if (djAudioFile.files?.length) loadLocalAudio(djAudioFile.files[0]);
+      ensureDjSource();
+      audioCtx?.resume?.();
+    };
+  }
+
+  if (djAudioPlayer) {
+    djAudioPlayer.addEventListener('play', () => audioCtx?.resume?.());
+  }
+
+  const loadVisuals = document.getElementById('loadVisuals');
+  if (loadVisuals) {
+    loadVisuals.onclick = () => {
+      if (visualsFile?.files?.length) {
+        loadVisualFile(visualsFile.files[0]);
+      } else {
+        loadVisualSrc(visualsUrl?.value?.trim());
+      }
+    };
+  }
+
+  if (visualsFile) {
+    visualsFile.onchange = () => {
+      if (visualsFile.files?.length) loadVisualFile(visualsFile.files[0]);
+    };
+  }
+
+  if (startCam) {
+    startCam.onclick = () => startCamera();
+  }
+
+  if (recordCam) {
+    recordCam.onclick = () => {
+      if (camRecording) stopCamRecording();
+      else startCamRecording();
+    };
+  }
+
+  window.addEventListener('beforeunload', stopCamStream);
+
+  if (djPanSlider && djPanNode) {
+    djPanSlider.oninput = (e) => {
+      djPanNode.pan.value = Number(e.target.value);
+    };
+  }
+
+  if (masterGainSlider && djGainNode) {
+    masterGainSlider.oninput = (e) => {
+      djGainNode.gain.value = Number(e.target.value);
+    };
+  }
+
+  const playSfx = (type) => {
+    if (!audioCtx) return showToast('SFX not supported in this browser.');
+    audioCtx.resume?.();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type === 'impact' ? 'square' : 'sine';
+    if (type === 'air') osc.frequency.value = 440;
+    if (type === 'rise') osc.frequency.value = 220;
+    if (type === 'impact') osc.frequency.value = 180;
+    const duration = type === 'impact' ? 0.4 : 1.2;
+    const now = audioCtx.currentTime;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.6, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.frequency.exponentialRampToValueAtTime(type === 'rise' ? 1200 : 80, now + duration);
+    osc.connect(gain);
+    gain.connect(djGainNode || audioCtx.destination);
+    osc.start();
+    osc.stop(now + duration);
+  };
+
+  document.querySelectorAll('.sfx-btn').forEach(btn => {
+    btn.onclick = () => playSfx(btn.dataset.sfx);
+  });
+
+  if (spinToggle && spinDisc) {
+    spinToggle.onclick = () => {
+      spinDisc.classList.toggle('active');
+    };
+  }
+
+  const recStatus = document.getElementById('recStatus');
+  const toggleRecord = document.getElementById('toggleRecord');
+  if (toggleRecord && recStatus) {
+    toggleRecord.onclick = () => {
+      recording = !recording;
+      recStatus.textContent = recording ? 'Recording DJ show…' : 'Standby';
+      toggleRecord.textContent = recording ? 'Stop recording' : 'Record DJ show';
+      if (recordingBadge) {
+        recordingBadge.textContent = recording ? 'Recording DJ show' : 'Recording standby';
+        recordingBadge.classList.toggle('badge-live', recording);
+      }
+      showToast(recording ? 'Recording started' : 'Recording stopped');
+    };
+  }
+
+  const inviteBtn = document.getElementById('inviteBtn');
+  if (inviteBtn) {
+    inviteBtn.onclick = () => {
+      const url = `${window.location.origin}${window.location.pathname}#live/${event.id}?experience=viewer`;
+      navigator.clipboard?.writeText(url);
+      showToast('Invite link copied for audience + guests');
+    };
+  }
+
+  const exportBtn = document.getElementById('exportBtn');
+  if (exportBtn) {
+    exportBtn.onclick = () => showToast('Marked: export this reaction clip');
+  }
+
+  const toggleAudience = document.getElementById('toggleAudience');
+  if (toggleAudience) {
+    toggleAudience.onclick = () => {
+      audienceEnabled = !audienceEnabled;
+      updateAudienceUI();
+      if (modeLabel && experience !== 'offline') modeLabel.textContent = audienceEnabled ? 'Reaction + audience' : 'Reaction (solo)';
+      showToast(audienceEnabled ? 'Audience enabled up to 500 viewers' : 'Audience turned off — recording only');
+    };
+  }
+
+  const cohostName = document.getElementById('cohostName');
+  const inviteCohost = document.getElementById('inviteCohost');
+  if (inviteCohost) {
+    inviteCohost.onclick = () => {
+      const name = cohostName?.value?.trim();
+      const url = `${window.location.origin}${window.location.pathname}#live/${event.id}?experience=host`;
+      navigator.clipboard?.writeText(url);
+      showToast(`Co-host link copied${name ? ` for ${name}` : ''}`);
+    };
+  }
+
+  const backLink = document.getElementById('backLink');
+  if (backLink) backLink.onclick = () => navigateTo('home');
+
+  const chatBox = document.getElementById('chatBox');
+  // Chat access + auth
+  if (requireAccountToggle) {
+    requireAccountToggle.onchange = (e) => {
+      requireAccountForChat = e.target.checked;
+      showToast(requireAccountForChat ? 'Accounts required to chat' : 'Open chat for all viewers');
+      if (chatInput) {
+        chatInput.placeholder = requireAccountForChat ? 'Sign in to chat' : 'Drop a message or reaction';
+      }
+    };
+    requireAccountForChat = requireAccountToggle.checked;
+    if (chatInput) chatInput.placeholder = requireAccountForChat ? 'Sign in to chat' : 'Drop a message or reaction';
+  }
+
+  const writeAuthStatus = () => {
+    if (authStatus) authStatus.textContent = currentUser ? `Signed in as ${currentUser.email}` : 'Saved locally for this session only.';
+    if (viewerStatus) viewerStatus.textContent = currentUser ? `Signed in: ${currentUser.email}` : 'Guest';
+    if (viewerEmail && currentUser) viewerEmail.value = currentUser.email;
+  };
+
+  if (authSave) {
+    authSave.onclick = () => {
+      const email = authEmail?.value?.trim();
+      const pwd = authPassword?.value?.trim();
+      if (!email || !pwd) return showToast('Add email + password to save account locally.');
+      currentUser = { email };
+      writeAuthStatus();
+      showToast('Account saved locally for this session');
+    };
+  }
+
+  if (authLogout) {
+    authLogout.onclick = () => {
+      currentUser = null;
+      if (authEmail) authEmail.value = '';
+      if (authPassword) authPassword.value = '';
+      if (viewerEmail) viewerEmail.value = '';
+      if (viewerPassword) viewerPassword.value = '';
+      writeAuthStatus();
+      showToast('Signed out');
+    };
+  }
+
+  if (viewerSignIn) {
+    viewerSignIn.onclick = () => {
+      const email = viewerEmail?.value?.trim();
+      const pwd = viewerPassword?.value?.trim();
+      if (!email || !pwd) return showToast('Add email + password to sign in for chat.');
+      currentUser = { email };
+      writeAuthStatus();
+      showToast('Signed in for chat (local only)');
+    };
+  }
+
+  if (viewerSignOut) {
+    viewerSignOut.onclick = () => {
+      currentUser = null;
+      if (viewerEmail) viewerEmail.value = '';
+      if (viewerPassword) viewerPassword.value = '';
+      writeAuthStatus();
+      showToast('Signed out of chat');
+    };
+  }
+
+  writeAuthStatus();
+
+  function pushChat(text) {
+    if (!text.trim() || !chatBox) return;
+    if (requireAccountForChat && !currentUser) {
+      showToast('Create an account to comment.');
+      return;
+    }
+    chat.push({ name: 'You', text, type: 'chat' });
+    chatBox.insertAdjacentHTML('beforeend', renderChatLine(chat[chat.length - 1]));
+    chatBox.scrollTop = chatBox.scrollHeight;
+  }
+
+  if (sendChat && chatInput) {
+    sendChat.onclick = () => {
+      pushChat(chatInput.value);
+      chatInput.value = '';
+    };
+
+    chatInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendChat.click();
+      }
+    });
+  }
+
+  document.querySelectorAll('.reaction').forEach(btn => {
+    btn.onclick = () => {
+      pushChat(`Reaction ${btn.dataset.reaction}`);
+      showToast(`Sent ${btn.dataset.reaction} to the room`);
+    };
+  });
+
+  // Offline creation room
+  const creationAUrl = document.getElementById('creationAUrl');
+  const creationBUrl = document.getElementById('creationBUrl');
+  const creationAPlayer = document.getElementById('creationAPlayer');
+  const creationBPlayer = document.getElementById('creationBPlayer');
+  const offlineStatus = document.getElementById('offlineStatus');
+  const sequenceHint = document.getElementById('sequenceHint');
+  const startOffline = document.getElementById('startOffline');
+  const pushToLive = document.getElementById('pushToLive');
+
+  if (startOffline) {
+    startOffline.onclick = () => {
+      offlineSequence = true;
+      if (offlineStatus) offlineStatus.textContent = 'Offline sequence rolling';
+      if (sequenceHint) sequenceHint.textContent = 'Recording solo timeline';
+      setExperience('offline');
+      showToast('Offline recording started (no audience)');
+    };
+  }
+
+  if (creationAUrl && creationAPlayer) {
+    creationAUrl.addEventListener('change', () => {
+      const embed = youtubeToEmbed(creationAUrl.value);
+      if (!embed) return showToast('Add a YouTube link for track A.');
+      creationAPlayer.src = embed;
+    });
+  }
+
+  if (creationBUrl && creationBPlayer) {
+    creationBUrl.addEventListener('change', () => {
+      const embed = youtubeToEmbed(creationBUrl.value);
+      if (!embed) return showToast('Add a YouTube link for track B.');
+      creationBPlayer.src = embed;
+    });
+  }
+
+  if (pushToLive) {
+    pushToLive.onclick = () => {
+      const mainPlayer = document.getElementById('mainPlayer');
+      const embedA = youtubeToEmbed(creationAUrl?.value);
+      const embedB = youtubeToEmbed(creationBUrl?.value);
+      if (embedA && mainPlayer) mainPlayer.src = embedA;
+      if (acapellaPlayer && embedA) acapellaPlayer.src = embedA;
+      if (instrumentalPlayer && embedB) instrumentalPlayer.src = embedB;
+      if (offlineStatus) offlineStatus.textContent = 'Promoted to live stage';
+      if (sequenceHint) sequenceHint.textContent = 'Live show now pulling offline sources';
+      if (modeLabel) modeLabel.textContent = 'Live show from offline room';
+      if (liveStatus) liveStatus.textContent = `${audienceCap} cap audience`;
+      offlineSequence = false;
+      audienceEnabled = true;
+      updateAudienceUI();
+      setExperience('host');
+      showToast('Offline room promoted to the live show');
+    };
+  }
+}
+
+// Monaco (VS Code) loader
+function loadMonaco() {
+  if (window.monaco) return Promise.resolve(window.monaco);
+  if (monacoReady) return monacoReady;
+
+  monacoReady = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-monaco]');
+    if (existing) return;
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.0/min/vs/loader.min.js';
+    script.async = true;
+    script.dataset.monaco = 'true';
+    script.onload = () => {
+      if (!window.require) return reject(new Error('Monaco loader failed'));
+      window.require.config({
+        paths: { vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.0/min/vs' },
+      });
+      window.require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    };
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+
+  return monacoReady;
+}
+
+function mountMonacoEditor() {
+  const container = document.getElementById('codeEditor');
+  if (!container) return;
+
+  loadMonaco()
+    .then(monaco => {
+      if (editorInstance) {
+        editorInstance.dispose();
+        editorInstance = null;
+      }
+      container.innerHTML = '';
+        editorInstance = monaco.editor.create(container, {
+          value: `// Show notes, cues, and export reminders\n` +
+               `// This lives in your browser only.\n\n` +
+               `- Paste the YouTube link to react to\n` +
+               `- Seat your co-host + copy their link\n` +
+               `- Decide audience on/off (cap 500)\n` +
+               `- Mark highlight timestamps while recording\n`,
+          language: 'markdown',
+        theme: 'vs-dark',
+        fontSize: 13,
+        minimap: { enabled: false },
+        automaticLayout: true,
+      });
+    })
+    .catch(() => {
+      container.innerHTML = '<div class="muted">Could not load the VS Code editor (check network).</div>';
+    });
+}
+
+// Router
+function renderRoute() {
+  if (window._arcadeCleanup) {
+    window._arcadeCleanup();
+    window._arcadeCleanup = null;
+  }
+  const { page, arg, params } = parseRoute();
+  if (page === 'live') {
+    updateNavActive('home');
+    renderLive(arg, params);
+  } else if (page === 'upcoming') {
+    updateNavActive('upcoming');
+    renderHome('upcoming');
+  } else if (page === 'game') {
+    updateNavActive('game');
+    renderGame();
+  } else if (page === 'warehouses') {
+    updateNavActive('warehouses');
+    renderStudios();
+  } else {
+    updateNavActive('home');
+    renderHome();
+  }
+}
+
+// Top-nav buttons
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const dest = btn.getAttribute('data-nav');
+    if (dest === 'home') navigateTo('home');
+    else navigateTo(dest);
+  });
+});
+
+const startRoomBtn = document.getElementById('startRoom');
+if (startRoomBtn) startRoomBtn.onclick = () => navigateTo(`live/${events[0].id}?experience=host`);
+
+document.getElementById('openHelp').onclick = () => {
+  showToast('Paste a YouTube link or upload audio/visuals, set co-host + audience, hit record.');
+};
+
+// PWA service worker registration (skip on localhost/dev to avoid stale shells)
+const host = window.location.hostname;
+const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+if ('serviceWorker' in navigator && !isLocal) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // ignore registration failures
+    });
+  });
+}
+
+window.addEventListener('hashchange', renderRoute);
+renderRoute();
